@@ -1,0 +1,3 @@
+# Ablation: exp-07 text format (no household composition) under the exp-08 protocol
+inherit: ../base.yaml
+data: {codec: v07, train: rq1/p100}

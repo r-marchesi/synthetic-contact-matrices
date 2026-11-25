@@ -1,0 +1,65 @@
+# Defaults for every run. A run config inherits this (directly or via an experiment base) and
+# overrides only what it changes. Resolved configs are frozen in runs/<name>/config.yaml.
+kind: llm                     # llm | hotdeck
+
+model:
+  base: google/gemma-2-9b-it
+  lora:
+    r: 32
+    alpha: 64
+    dropout: 0.05
+    target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+data:
+  codec: v08                  # v07 = exp-07 text format; v08 = + household composition (0-17, 65+)
+  train: rq1/p100             # see contactgen/splits.py: rq1/pXX | rq3/<group>/fXX | pool
+  dev: dev                    # early stopping only; the test set is never used for selection
+
+train:
+  lr: 8.0e-5
+  max_epochs: 12              # upper bound; dev-NLL early stopping usually ends at ~5-7
+  patience: 2                 # stop after this many epochs without a new dev-NLL minimum
+  select_tolerance: 0.05      # pick the latest epoch within 5% of the dev-NLL minimum
+  batch_size: 2
+  grad_accum: 8               # effective batch 16
+  max_seq_length: 2048
+  weight_decay: 0.01
+  scheduler: cosine
+  warmup_frac: 0.06
+  seed: 42
+  nll_batch_size: 4
+  keep_optimizer_state: false
+  keep_only_selected: false
+
+sample:
+  temperature: 1.0            # untruncated ancestral sampling: the model's own distribution
+  top_p: 1.0
+  min_p: 0.0
+  max_tokens: 1792
+  max_model_len: 2048
+  gpu_memory_utilization: 0.88
+  engine_seed: 0              # NEVER a per-request seed (correlates respondents)
+  keep_merged: false
+  checkpoint: null            # override selection.json (path to a checkpoint dir)
+
+populations:                  # reference doc RQ1: excluded / real / synthetic populations
+  test:  {ids: test, K: 10}                                   # excluded respondents (held out)
+  train: {ids: train, n: 996, K: 2, seed: 0}                  # real respondents seen in training
+  synth: {synthpop: test_resample_n4980_s0, reference: test, K: 2}   # resampled synthetic population
+
+evaluate:
+  bootstrap: 200
+  bootstrap_seed: 0
+  c2st: true
+  memorisation: true
+  subgroups: true             # RQ2 tables
+
+slurm:
+  partition: h200
+  nodelist: euler
+  gres: "gpu:3g.71gb:1"
+  cpus: 8
+  mem_gpu: 96G
+  mem_cpu: 48G
+  qos: normal
+  time: null

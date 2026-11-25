@@ -1,0 +1,9 @@
+# End-to-end smoke test: 1 epoch on the 10% subset, tiny populations, few bootstraps
+inherit: ../base.yaml
+data: {train: rq1/p10}
+train: {max_epochs: 1}
+populations:
+  test: {ids: test, K: 2, n: 100}
+  train: {ids: train, n: 50, K: 1}
+  synth: {synthpop: test_resample_n4980_s0, reference: test, K: 1, n: 100}
+evaluate: {bootstrap: 20}

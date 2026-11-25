@@ -1,0 +1,3 @@
+inherit: smoke.yaml
+kind: hotdeck
+hotdeck: {cascade: rich, seed: 7}

@@ -1,0 +1,5 @@
+# RQ1 reference: hot-deck with donors from the same 10% training subset
+inherit: ../../base.yaml
+kind: hotdeck
+data: {train: rq1/p10}
+hotdeck: {cascade: rich, seed: 7}

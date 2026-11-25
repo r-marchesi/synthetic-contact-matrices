@@ -1,0 +1,3 @@
+# RQ1: Gemma-2-9B LoRA fine-tuned on the nested 50% training subset
+inherit: ../../base.yaml
+data: {train: rq1/p50}

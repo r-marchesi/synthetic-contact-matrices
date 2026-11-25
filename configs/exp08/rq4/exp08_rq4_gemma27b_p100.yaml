@@ -1,0 +1,8 @@
+# RQ4: larger backbone from the same family. NOT RUN YET:
+#  - google/gemma-2-27b-it is not in hf_cache (download needs network; jobs run with HF_HUB_OFFLINE=1)
+#  - bf16 + LoRA needs a full H200 (gres gpu:h200:1); a 3g.71gb slice is too small
+inherit: ../../base.yaml
+model: {base: google/gemma-2-27b-it}
+data: {train: rq1/p100}
+train: {batch_size: 1, grad_accum: 16}
+slurm: {gres: "gpu:h200:1", mem_gpu: 200G}

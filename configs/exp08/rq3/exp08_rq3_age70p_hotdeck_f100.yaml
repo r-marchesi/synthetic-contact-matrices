@@ -1,0 +1,9 @@
+# RQ3 reference: hot-deck with the same donors (100% of the pool's 70+ respondents)
+inherit: ../../base.yaml
+kind: hotdeck
+data: {train: rq3/age70p/f100}
+hotdeck: {cascade: rich, seed: 7}
+populations:
+  train: null
+  synth: null
+  group_test: {ids: rq3/age70p/test, K: 10}
