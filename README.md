@@ -43,9 +43,15 @@ config (YAML) ──train──> runs/<name>/checkpoints + train_log.csv (dev NL
 # once (CPU job inside the container): clean tables, frozen splits, synthetic population
 bash slurm/cpu.sh build "python -m contactgen build-data"
 
-# submit runs: train -> sample -> evaluate chained with Slurm dependencies (login node is fine)
+# queue runs (login node). The cluster is shared: contactgen keeps at most 3 jobs in Slurm (running + pending).
+# Each run is ONE Slurm job executing its stages in order; the rest waits in queue/queue.json and a small daemon
+# (started automatically, exits when the queue is empty) submits the next run when a slot frees up.
 python3 -m contactgen submit configs/exp08/rq1/exp08_rq1_llm_p100.yaml configs/exp08/rq1/exp08_rq1_hotdeck_p100.yaml
-python3 -m contactgen submit configs/exp08/rq1/*.yaml --dry-run      # print the sbatch lines only
+python3 -m contactgen submit configs/exp08/calib/exp08_cal_p100_cos4_pool3.yaml --stages sample,evaluate \
+        --after exp08_cal_p100_cos4_s42,exp08_cal_p100_cos4_s7     # wait for other runs (or job:<slurm id>)
+python3 -m contactgen queue status           # items, Slurm states, daemon; queue/daemon.log has the history
+python3 -m contactgen queue cancel 7         # or: queue cancel all;  queue retry 7 re-queues a failed item
+# ad-hoc CPU jobs (slurm/cpu.sh) refuse to start when 3 project jobs are already in Slurm
 
 # inside the container, e.g. bash slurm/cpu.sh tests "python tests/test_units.py"
 python -m contactgen summary --population test
