@@ -1,0 +1,6 @@
+# RQ1 (new recipe) 30%: cosine over 5 epochs decaying to zero, keep the last epoch, single-<bos> prompts.
+# Per fraction the 3- vs 5-epoch run with the lower final dev NLL is the reported one.
+inherit: ../../base.yaml
+data: {train: rq1/p30}
+train: {max_epochs: 5, patience: 99, select_rule: last, lr: 8.0e-5, seed: 42}
+sample: {prompt_format: ids}

@@ -1,0 +1,6 @@
+# RQ1 (new recipe) 100%: cosine over 3 epochs decaying to zero, keep the last epoch, single-<bos> prompts; seed 7
+# (seed 42 = configs/exp08/hp/exp08_hp_p100_cos3.yaml)
+inherit: ../../base.yaml
+data: {train: rq1/p100}
+train: {max_epochs: 3, patience: 99, select_rule: last, lr: 8.0e-5, seed: 7}
+sample: {prompt_format: ids}
