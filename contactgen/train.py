@@ -40,10 +40,18 @@ class _Collator:
                 "labels": torch.tensor([pad(f, "labels", -100) for f in feats])}
 
 
-def select_epoch(log, tol):
+def select_epoch(log, tol, rule="tolerance"):
+    """tolerance: latest epoch within tol of the dev-NLL minimum; min: the minimum; last: the final epoch."""
+    if rule == "last":
+        return log.sort_values("epoch").iloc[-1]
     best = log["dev_diary_nats"].min()
+    if rule == "min":
+        return log[log["dev_diary_nats"] == best].sort_values("epoch").iloc[0]
     ok = log[log["dev_diary_nats"] <= best * (1 + tol)]
     return ok.sort_values("epoch").iloc[-1]
+
+
+RULES = {"tolerance": "latest epoch within {tol:.0%} of min dev NLL", "min": "min dev NLL", "last": "final epoch"}
 
 
 def train(cfg, run, train_records, dev_records):
@@ -110,11 +118,12 @@ def train(cfg, run, train_records, dev_records):
     trainer.train()
 
     log = pd.DataFrame(rows)
-    sel = select_epoch(log, t["select_tolerance"])
+    rule = t.get("select_rule", "tolerance")
+    sel = select_epoch(log, t["select_tolerance"], rule)
     ck = os.path.join(ckpt_dir, f"checkpoint-{int(sel['step'])}")
     selection = {"epoch": int(sel["epoch"]), "step": int(sel["step"]), "checkpoint": ck,
                  "dev_diary_nats": float(sel["dev_diary_nats"]), "dev_min": float(log["dev_diary_nats"].min()),
-                 "rule": f"latest epoch within {t['select_tolerance']:.0%} of min dev NLL"}
+                 "rule": RULES[rule].format(tol=t["select_tolerance"])}
     json.dump(selection, open(os.path.join(run, "selection.json"), "w"), indent=1)
     if not t.get("keep_optimizer_state", False):
         for d in os.listdir(ckpt_dir):

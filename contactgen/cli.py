@@ -2,51 +2,30 @@
 
   build-data [--overwrite-splits]            clean tables, frozen splits, synthetic population
   train     CONFIG                           LoRA fine-tune with dev-NLL early stopping
+  calibrate CONFIG                           dev-set temperature scaling per checkpoint -> calibration.json
+  devsweep  CONFIG                           dev-set generation from every checkpoint -> selection_devgen.json
   sample    CONFIG [--populations a,b]       generate (LLM) or draw (hot-deck) diaries
   evaluate  CONFIG [--populations a,b]       metrics + bootstrap CIs + RQ2 subgroup tables
+  run       CONFIG --stages a,b,c            the given stages in order, each in a fresh process (one Slurm job)
   compare   RUN_A RUN_B [--population test]  paired bootstrap difference
-  submit    CONFIG [CONFIG...] [--stages train,sample,evaluate] [--dry-run]
-                                             Slurm jobs, chained with afterok dependencies
   summary   [RUN...]                         one table of metrics across runs
+
+  Cluster (login node). contactgen never holds more than 3 jobs in Slurm; the rest waits in a local queue:
+  submit    CONFIG [CONFIG...] [--stages train,sample,evaluate] [--after RUN,...] [--gres gpu:h200:1]
+                                             = queue add: one Slurm job per run, submitted when a slot frees
+  queue     status | cancel ID|all | retry ID | daemon
 """
 import argparse
 import glob
 import json
 import os
-import shlex
 import subprocess
+import sys
 
 from . import config, paths
 
-
-def _sbatch(cfg, stage, cfg_path, dep=None, dry=False):
-    s = cfg["slurm"]
-    gpu = stage in ("train", "sample") and cfg.get("kind", "llm") == "llm"
-    log_dir = os.path.join(paths.run_dir(cfg["name"]), "logs")
-    if not dry:
-        os.makedirs(log_dir, exist_ok=True)
-    env = (f"export HF_HOME={paths.HF_HOME} HF_HUB_OFFLINE=1 OMP_NUM_THREADS={s['cpus']} "
-           f"PYTHONPATH={paths.ROOT}:$PYTHONPATH CONTACTGEN_ROOT={paths.ROOT}")
-    cmd = f"cd {paths.ROOT} && {env} && python -m contactgen {stage} {shlex.quote(cfg_path)}"
-    args = ["sbatch", "--parsable", f"--job-name=cg_{stage[:2]}_{cfg['name']}", f"--partition={s['partition']}",
-            f"--cpus-per-task={s['cpus']}", f"--mem={s['mem_gpu'] if gpu else s['mem_cpu']}", f"--qos={s['qos']}",
-            f"--container-image={paths.CONTAINER_IMAGE}", f"--container-mounts={paths.ROOT}/",
-            f"--output={log_dir}/{stage}_%j.out", f"--error={log_dir}/{stage}_%j.err"]
-    if s.get("nodelist"):
-        args.append(f"--nodelist={s['nodelist']}")
-    if s.get("time"):
-        args.append(f"--time={s['time']}")
-    if gpu:
-        args.append(f"--gres={s['gres']}")
-    if dep:
-        args.append(f"--dependency=afterok:{dep}")
-    args.append(f"--wrap={cmd}")
-    if dry:
-        print(" ".join(shlex.quote(a) for a in args))
-        return f"<{stage}>"
-    jid = subprocess.check_output(args, text=True).strip()
-    print(f"{cfg['name']}: {stage} -> job {jid}" + (f" (after {dep})" if dep else ""))
-    return jid
+STAGES = ("train", "calibrate", "devsweep", "sample", "evaluate")
+LOGIN_NODE_CMDS = ("submit", "queue")       # no pandas/torch on the login node
 
 
 def main(argv=None):
@@ -54,39 +33,66 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build-data"); b.add_argument("--overwrite-splits", action="store_true")
     b.add_argument("--synth-n", type=int, default=4980); b.add_argument("--synth-seed", type=int, default=0)
-    for name in ("train", "sample", "evaluate"):
+    for name in STAGES:
         p = sub.add_parser(name); p.add_argument("config")
-        if name != "train":
+        if name in ("sample", "evaluate"):
             p.add_argument("--populations", default=None)
+    r = sub.add_parser("run"); r.add_argument("config"); r.add_argument("--stages", default="train,sample,evaluate")
     c = sub.add_parser("compare"); c.add_argument("run_a"); c.add_argument("run_b"); c.add_argument("--population", default="test")
     s = sub.add_parser("submit"); s.add_argument("configs", nargs="+")
-    s.add_argument("--stages", default="train,sample,evaluate"); s.add_argument("--after", default=None)
-    s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--stages", default="train,sample,evaluate")
+    s.add_argument("--after", default=None, help="comma-separated run names that must finish first")
+    s.add_argument("--gres", default=None, help="override slurm.gres for GPU runs, e.g. gpu:h200:1")
+    q = sub.add_parser("queue"); q.add_argument("action", choices=["status", "cancel", "retry", "daemon"])
+    q.add_argument("id", nargs="?")
     m = sub.add_parser("summary"); m.add_argument("runs", nargs="*"); m.add_argument("--population", default="test")
     a = ap.parse_args(argv)
 
-    if a.cmd not in ("submit",):          # submit runs on the login node (no pandas there)
-        from . import pipeline
+    if a.cmd in LOGIN_NODE_CMDS:
+        from . import jobqueue
+        if a.cmd == "submit":
+            stages = a.stages.split(",")
+            bad = [x for x in stages if x not in STAGES]
+            if bad:
+                ap.error(f"unknown stages {bad}")
+            jobqueue.add(a.configs, stages, after=a.after.split(",") if a.after else None, gres=a.gres)
+        elif a.action == "status":
+            jobqueue.status()
+        elif a.action == "daemon":
+            jobqueue.daemon()
+        elif a.action in ("cancel", "retry"):
+            if not a.id:
+                ap.error(f"queue {a.action} needs an item id (or 'all' for cancel)")
+            (jobqueue.cancel if a.action == "cancel" else jobqueue.retry)(a.id)
+        return
+
+    if a.cmd == "run":
+        # each stage in its own interpreter: HF training and vLLM must not share one CUDA context
+        for st in a.stages.split(","):
+            print(f"==== stage {st}", flush=True)
+            rc = subprocess.call([sys.executable, "-m", "contactgen", st, a.config])
+            if rc:
+                sys.exit(f"stage {st} failed with exit code {rc}")
+        return
+
+    from . import pipeline
     if a.cmd == "build-data":
         pipeline.build_data(a.overwrite_splits, a.synth_n, a.synth_seed)
-    elif a.cmd in ("train", "sample", "evaluate"):
+    elif a.cmd in STAGES:
         cfg, run = config.resolve_run(a.config)
         only = a.populations.split(",") if getattr(a, "populations", None) else None
         if a.cmd == "train":
             pipeline.stage_train(cfg, run)
+        elif a.cmd == "devsweep":
+            pipeline.stage_devsweep(cfg, run)
+        elif a.cmd == "calibrate":
+            pipeline.stage_calibrate(cfg, run)
         elif a.cmd == "sample":
             pipeline.stage_sample(cfg, run, only)
         else:
             pipeline.stage_evaluate(cfg, run, only)
     elif a.cmd == "compare":
         print(pipeline.compare(a.run_a, a.run_b, a.population).to_string(index=False, float_format="%.4f"))
-    elif a.cmd == "submit":
-        for path in a.configs:
-            cfg = config.load(path)
-            stages = [x for x in a.stages.split(",") if not (x == "train" and cfg.get("kind") == "hotdeck")]
-            dep = a.after
-            for st in stages:
-                dep = _sbatch(cfg, st, os.path.relpath(os.path.abspath(path), paths.ROOT), dep, a.dry_run)
     elif a.cmd == "summary":
         import pandas as pd
         runs = a.runs or sorted(os.path.basename(os.path.dirname(os.path.dirname(p)))

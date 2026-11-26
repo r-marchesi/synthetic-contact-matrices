@@ -1,0 +1,5 @@
+# Calibration: 4-epoch cosine schedule that decays to zero; keep the final epoch (seed 123)
+inherit: ../../base.yaml
+data: {train: rq1/p100}
+train: {max_epochs: 4, select_rule: last, seed: 123}
+populations: {train: null}

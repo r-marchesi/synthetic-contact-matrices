@@ -1,0 +1,4 @@
+# 4-epoch cosine seed 42, re-sampled with single-<bos> prompt token ids (training-consistent prompts)
+inherit: exp08_cal_p100_cos4_s42.yaml
+source_run: exp08_cal_p100_cos4_s42
+sample: {prompt_format: ids}

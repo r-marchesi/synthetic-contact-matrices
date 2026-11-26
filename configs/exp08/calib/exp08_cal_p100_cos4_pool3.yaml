@@ -1,0 +1,6 @@
+# Calibration: uniform mixture of the three 4-epoch-cosine seeds (diary k of each respondent from seed k mod 3)
+inherit: ../../base.yaml
+kind: pooled
+data: {train: rq1/p100}
+pool: [exp08_cal_p100_cos4_s42, exp08_cal_p100_cos4_s7, exp08_cal_p100_cos4_s123]
+populations: {train: null}

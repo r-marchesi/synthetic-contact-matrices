@@ -1,0 +1,7 @@
+# Hyperparameter search (100% data, chosen by final dev NLL): cosine schedule over 3 epochs to zero, lr 8.0e-5
+inherit: ../../base.yaml
+data: {train: rq1/p100}
+train: {max_epochs: 3, patience: 99, select_rule: last, lr: 8.0e-5, seed: 42}
+sample: {prompt_format: ids}
+populations: {train: null}
+slurm: {gres: "gpu:h200:1"}

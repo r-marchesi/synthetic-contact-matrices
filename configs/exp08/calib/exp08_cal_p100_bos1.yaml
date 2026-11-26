@@ -1,0 +1,6 @@
+# Fix check: the RQ1 100% model (selected epoch 5) sampled with single-<bos> prompt token ids, as in training.
+# Legacy runs passed the chat-template string to vLLM, which prepends a second <bos>.
+inherit: ../rq1/exp08_rq1_llm_p100.yaml
+source_run: exp08_rq1_llm_p100
+sample: {prompt_format: ids}
+populations: {train: null}

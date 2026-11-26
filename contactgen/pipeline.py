@@ -117,6 +117,25 @@ def stage_sample(cfg, run, only=None):
     out = os.path.join(run, "samples")
     os.makedirs(out, exist_ok=True)
     pops = [p for p in cfg["populations"] if only is None or p in only]
+    if cfg["kind"] == "pooled":
+        # seed ensemble: draw k of each respondent's K diaries from source run k mod S (a uniform mixture model)
+        srcs = cfg["pool"]
+        for name in pops:
+            K = cfg["populations"][name]["K"]
+            parts = []
+            for j, src in enumerate(srcs):
+                g = pd.read_parquet(os.path.join(paths.run_dir(src), "samples", f"{name}.parquet"))
+                want = {k // len(srcs): k for k in range(K) if k % len(srcs) == j}
+                if not want:          # K < number of sources: this source contributes no diary here
+                    continue
+                if max(want) >= g["sample_idx"].max() + 1:
+                    raise ValueError(f"{src}/{name} has too few samples per respondent for K={K}")
+                g = g[g["sample_idx"].isin(list(want))].copy()
+                g["sample_idx"] = g["sample_idx"].map(want)
+                parts.append(g)
+            pd.concat(parts, ignore_index=True).to_parquet(os.path.join(out, f"{name}.parquet"))
+            print(f"{name}: pooled K={K} from {srcs}", flush=True)
+        return
     if cfg["kind"] == "hotdeck":
         donors = ctx.train_ids()
         donor_parsed, donor_recs = ctx.real_parsed(donors)
@@ -130,19 +149,142 @@ def stage_sample(cfg, run, only=None):
             print(f"{name}: hot-deck donors matched at cascade levels {levels}", flush=True)
         return
     from . import sample as sample_mod
-    sel = json.load(open(os.path.join(run, "selection.json")))
-    ck = cfg["sample"].get("checkpoint") or sel["checkpoint"]
+    ck = cfg["sample"].get("checkpoint")
+    if not ck:
+        sf = cfg["sample"].get("selection", "selection.json")
+        sf = os.path.join(run, sf) if os.path.exists(os.path.join(run, sf)) else os.path.join(_ckpt_run(cfg, run), sf)
+        ck = json.load(open(sf))["checkpoint"]
+    elif not os.path.isabs(ck):
+        ck = os.path.join(paths.ROOT, ck)
+    s = {**cfg["sample"], **_calibrated(cfg, run, ck)}
+    json.dump({"checkpoint": ck, "plan_temperature": s.get("plan_temperature"), "contacts_temperature": s.get("contacts_temperature"),
+               "prompt_format": s.get("prompt_format", "text")}, open(os.path.join(run, "sampled_from.json"), "w"))
     merged = sample_mod.merge(cfg["model"]["base"], ck, os.path.join(run, "merged"))
     jobs = []
     for name in pops:
         resp, _, _ = ctx.population(name)
         recs = ctx.records(resp["part_id"].tolist(), resp=resp, with_completion=False)
         jobs.append((os.path.join(out, f"{name}.jsonl"), recs, cfg["populations"][name]["K"]))
-    sample_mod.generate(merged, jobs, cfg["sample"])
+    sample_mod.generate(merged, jobs, s)
     if not cfg["sample"].get("keep_merged", False):
         sample_mod.cleanup_merged(merged)
     for name in pops:
         _parse_samples(ctx, name)
+
+
+def _ckpt_run(cfg, run):
+    """Run directory holding checkpoints/train_log (cfg.source_run lets a new run reuse trained adapters)."""
+    return paths.run_dir(cfg["source_run"]) if cfg.get("source_run") else run
+
+
+def _checkpoints(cfg, run):
+    src = _ckpt_run(cfg, run)
+    log = pd.read_csv(os.path.join(src, "train_log.csv"))
+    step2ep = dict(zip(log["step"], log["epoch"]))
+    ck_dir = os.path.join(src, "checkpoints")
+    cks = sorted((int(d.split("-")[1]), os.path.join(ck_dir, d)) for d in os.listdir(ck_dir) if d.startswith("checkpoint-"))
+    return [(f"ep{step2ep[st]}", p, st) for st, p in cks if st in step2ep], log, step2ep
+
+
+def _calibrated(cfg, run, ck):
+    """Sample-setting overrides for checkpoint ck when temperatures are 'calibrated' (read from calibration.json)."""
+    s = cfg["sample"]
+    keys = [k for k in ("plan_temperature", "contacts_temperature") if s.get(k) == "calibrated"]
+    if not keys:
+        return {}
+    cal = json.load(open(os.path.join(_ckpt_run(cfg, run), "calibration.json")))
+    c = cal[os.path.basename(ck)]
+    return {k: c[k.replace("_temperature", "") + "_T"] for k in keys}
+
+
+def stage_calibrate(cfg, run):
+    """Temperature scaling fitted on the dev set: for each checkpoint, the T that minimises the teacher-forced
+    dev NLL of the [PLAN] block and of the [CONTACTS] block (separately). Writes calibration.json/csv."""
+    import torch
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from . import nll as nll_mod
+    ctx = Ctx(cfg, run)
+    todo, _, _ = _checkpoints(cfg, run)
+    only = cfg.get("calibrate", {}).get("epochs")
+    if only:
+        todo = [t for t in todo if int(t[0][2:]) in only]
+    temps = np.round(np.arange(0.80, 1.6001, 0.025), 3)
+    tok = AutoTokenizer.from_pretrained(cfg["model"]["base"])
+    items = nll_mod.encode_for_scoring(tok, ctx.records(ctx.dev_ids()), cfg["train"]["max_seq_length"])
+    base = AutoModelForCausalLM.from_pretrained(cfg["model"]["base"], dtype=torch.bfloat16, device_map="cuda", attn_implementation="eager")
+    out_path = os.path.join(_ckpt_run(cfg, run), "calibration.json")
+    cal = json.load(open(out_path)) if os.path.exists(out_path) else {}
+    rows = []
+    model = None
+    for tag, path, step in todo:
+        if model is None:
+            model = PeftModel.from_pretrained(base, path, adapter_name=tag)
+        else:
+            model.load_adapter(path, adapter_name=tag)
+            model.set_adapter(tag)
+        model.eval()
+        r = nll_mod.temperature_curves(model, items, tok.pad_token_id or tok.eos_token_id, temps,
+                                       batch_size=cfg["train"].get("nll_batch_size", 4))
+        ip, ic = int(np.argmin(r["plan_nats"])), int(np.argmin(r["contacts_nats"]))
+        i1 = int(np.argmin(np.abs(temps - 1.0)))
+        cal[os.path.basename(path)] = {"epoch": int(tag[2:]), "plan_T": float(temps[ip]), "contacts_T": float(temps[ic]),
+                                       "plan_nats_T1": r["plan_nats"][i1], "plan_nats_best": r["plan_nats"][ip],
+                                       "contacts_nats_T1": r["contacts_nats"][i1], "contacts_nats_best": r["contacts_nats"][ic]}
+        print(tag, cal[os.path.basename(path)], flush=True)
+        rows += [{"epoch": int(tag[2:]), "T": float(t), "plan_nats": p, "contacts_nats": c}
+                 for t, p, c in zip(temps, r["plan_nats"], r["contacts_nats"])]
+        json.dump(cal, open(out_path, "w"), indent=1)
+    pd.DataFrame(rows).to_csv(os.path.join(_ckpt_run(cfg, run), "calibration_curves.csv"), index=False)
+    return cal
+
+
+def stage_devsweep(cfg, run):
+    """Generate dev-set diaries from every saved checkpoint and score them against the real dev diaries.
+
+    Model selection on what the generator is for (mixing structure and contact volume), on the dev set only.
+    Writes devsweep.csv and selection_devgen.json (epoch with the lowest dev WSMAD) in this run's directory;
+    stage `sample` uses it when sample.selection is selection_devgen.json."""
+    from . import sample as sample_mod
+    ds = cfg.get("devsweep", {})
+    K = ds.get("K", 8)
+    ctx = Ctx(cfg, run)
+    todo, log, step2ep = _checkpoints(cfg, run)
+    dev = ctx.dev_ids()
+    recs = ctx.records(dev, with_completion=False)
+    out_dir = os.path.join(run, "devsweep")
+    sample_mod.generate_lora_sweep(cfg["model"]["base"], [(t, p, _calibrated(cfg, run, p)) for t, p, _ in todo], recs, K,
+                                   cfg["sample"], cfg["model"]["lora"]["r"], out_dir)
+
+    real_parsed, real_recs = ctx.real_parsed(dev)
+    st = metrics.strata(ctx.demos_frame(real_recs))
+    real = metrics.Side(st, real_parsed)
+    tr_parsed, tr_recs = ctx.real_parsed(ctx.train_ids())
+    tr_side = metrics.Side(metrics.strata(ctx.demos_frame(tr_recs)), tr_parsed)
+    rows = []
+    for tag, path, step in todo:
+        g = pd.read_json(os.path.join(out_dir, f"{tag}.jsonl"), lines=True, dtype={"part_id": str})
+        parsed = codec_mod.parse_frame(ctx.codec, g["part_id"], g["text"], extra={"sample_idx": g["sample_idx"].values})
+        gen = metrics.Side(st, parsed)
+        point, _ = metrics.headline(real, gen)
+        per = [metrics.wsmad(real, metrics.Side(st, parsed[parsed["sample_idx"] == k]))[0] for k in range(K)]
+        rows.append({"epoch": step2ep[step], "step": step, "checkpoint": path, **_calibrated(cfg, run, path),
+                     "dev_diary_nats": float(log.loc[log["step"] == step, "dev_diary_nats"].iloc[0]),
+                     **{k: point[k] for k in ["wsmad", "mae_total", "mae_home", "r0_ratio", "volume_tvd", "mean_vol_real",
+                                              "mean_vol_gen", "varmean_real", "varmean_gen"]},
+                     "wsmad_per_sample_sd": float(np.std(per, ddof=1)),
+                     "copy_rate_k3_pct": metrics.copy_rate(gen, tr_side, 3),
+                     "truncated_pct": float((g["finish_reason"] == "length").mean() * 100)})
+        print({k: (round(v, 4) if isinstance(v, float) else v) for k, v in rows[-1].items() if k != "checkpoint"}, flush=True)
+    sw = pd.DataFrame(rows)
+    sw.to_csv(os.path.join(run, "devsweep.csv"), index=False)
+    best = sw.sort_values(["wsmad", "epoch"]).iloc[0]
+    sel = {"epoch": int(best["epoch"]), "step": int(best["step"]), "checkpoint": best["checkpoint"],
+           "dev_wsmad": float(best["wsmad"]), "dev_mean_vol_gen": float(best["mean_vol_gen"]),
+           "dev_mean_vol_real": float(best["mean_vol_real"]), "rule": f"min dev WSMAD of generated diaries (K={K})"}
+    json.dump(sel, open(os.path.join(run, "selection_devgen.json"), "w"), indent=1)
+    print("selected", sel, flush=True)
+    return sel
 
 
 def _parse_samples(ctx, name):
@@ -192,6 +334,9 @@ def evaluate_population(ctx, name):
     sel = os.path.join(ctx.run, "selection.json")
     if os.path.exists(sel):
         res["selected_epoch"] = json.load(open(sel))["epoch"]
+    sf = os.path.join(ctx.run, "sampled_from.json")
+    if os.path.exists(sf):
+        res["checkpoint"] = json.load(open(sf))["checkpoint"]
 
     # cluster bootstrap over respondents (same seed + same population => paired across runs)
     B = ev.get("bootstrap", 200)

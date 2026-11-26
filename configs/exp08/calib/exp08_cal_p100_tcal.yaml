@@ -1,0 +1,6 @@
+# Full selection pipeline on the RQ1 100% checkpoints: single-<bos> prompts, dev-fitted temperature scaling for the
+# [PLAN] and [CONTACTS] blocks, epoch chosen by dev-set WSMAD of generated diaries.
+inherit: ../rq1/exp08_rq1_llm_p100.yaml
+source_run: exp08_rq1_llm_p100
+sample: {prompt_format: ids, plan_temperature: calibrated, contacts_temperature: calibrated, selection: selection_devgen.json}
+populations: {train: null}

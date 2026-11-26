@@ -1,0 +1,4 @@
+# Calibration: sample the RQ1 100% model from its epoch-3 checkpoint (no retraining)
+inherit: ../rq1/exp08_rq1_llm_p100.yaml
+sample: {checkpoint: runs/exp08_rq1_llm_p100/checkpoints/checkpoint-672}
+populations: {train: null}
