@@ -1,4 +1,5 @@
-# RQ3 reference: hot-deck with the same donors (10% of the pool's 70+ respondents)
+# RQ3 secondary comparator: rich hot-deck from the same donors (10% of the pool's 70+ respondents).
+# At 0% there is no 70+ donor; respondents fall back to the nearest age band (65-69), same gender.
 inherit: ../../base.yaml
 kind: hotdeck
 data: {train: rq3/age70p/f10}

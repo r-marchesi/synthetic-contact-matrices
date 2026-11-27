@@ -1,0 +1,11 @@
+# RQ1 main comparator: age x gender cell mean. Every respondent gets the diaries of all donors in its
+# age-band x gender cell (random 30 when larger) from the same 10% training subset = the empirical survey matrix.
+inherit: ../../base.yaml
+kind: hotdeck
+data: {train: rq1/p10}
+hotdeck: {cascade: agegender, mode: cellmean, seed: 7}
+populations:
+  test:  {ids: test, K: 30}
+  train: {ids: train, n: 996, K: 30, seed: 0}
+  synth: {synthpop: test_resample_n4980_s0, reference: test, K: 30}
+evaluate: {c2st: false}           # C2ST is not valid when real diaries are reused across respondents

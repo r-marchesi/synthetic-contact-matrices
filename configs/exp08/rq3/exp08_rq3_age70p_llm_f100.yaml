@@ -1,7 +1,0 @@
-# RQ3: training set of fixed size containing 100% of the pool's 70+ respondents
-inherit: ../../base.yaml
-data: {train: rq3/age70p/f100}
-populations:
-  train: null
-  synth: null
-  group_test: {ids: rq3/age70p/test, K: 10}

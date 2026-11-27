@@ -144,7 +144,7 @@ def stage_sample(cfg, run, only=None):
             recs = ctx.records(resp["part_id"].tolist(), resp=resp, with_completion=False)
             parsed, levels = baselines.hotdeck(ctx.demos_frame(recs), ctx.demos_frame(donor_recs), donor_parsed,
                                                K=cfg["populations"][name]["K"], cascade=cfg["hotdeck"]["cascade"],
-                                               seed=cfg["hotdeck"]["seed"])
+                                               seed=cfg["hotdeck"]["seed"], mode=cfg["hotdeck"].get("mode", "draw"))
             parsed.to_parquet(os.path.join(out, f"{name}.parquet"))
             print(f"{name}: hot-deck donors matched at cascade levels {levels}", flush=True)
         return

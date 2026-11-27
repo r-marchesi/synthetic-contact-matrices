@@ -1,0 +1,10 @@
+# RQ3: fixed-size training set (2858) holding 25% of the pool's 70+ respondents; final recipe (cosine over
+# 3 epochs to zero, keep the last epoch, single-<bos> prompts; 3 epochs = dev-NLL choice at this size in RQ1); seed 42
+inherit: ../../base.yaml
+data: {train: rq3/age70p/f25}
+train: {max_epochs: 3, patience: 99, select_rule: last, lr: 8.0e-5, seed: 42}
+sample: {prompt_format: ids}
+populations:
+  train: null
+  synth: null
+  group_test: {ids: rq3/age70p/test, K: 10}

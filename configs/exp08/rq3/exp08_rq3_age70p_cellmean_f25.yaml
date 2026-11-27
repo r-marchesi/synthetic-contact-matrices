@@ -1,0 +1,12 @@
+# RQ3 main comparator: age x gender cell mean from the same donors (25% of the pool's 70+ respondents).
+# At 0% the 70+ cell is empty and respondents fall back to the nearest age band (65-69), same gender.
+inherit: ../../base.yaml
+kind: hotdeck
+data: {train: rq3/age70p/f25}
+hotdeck: {cascade: agegender, mode: cellmean, seed: 7}
+populations:
+  test:  {ids: test, K: 30}
+  train: null
+  synth: null
+  group_test: {ids: rq3/age70p/test, K: 30}
+evaluate: {c2st: false}
