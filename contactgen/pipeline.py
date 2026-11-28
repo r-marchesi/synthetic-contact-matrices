@@ -319,7 +319,7 @@ def evaluate_population(ctx, name):
     if os.path.exists(raw):
         g = pd.read_json(raw, lines=True)
         res["truncated_pct"] = float((g["finish_reason"] == "length").mean() * 100)
-    if paired and K > 1:
+    if paired and K > 1 and (gen.K == K).all():   # cell-mean baselines give fewer diaries in small cells: skip
         per = []
         for k in range(K):
             pk = parsed[parsed["sample_idx"] == k]
