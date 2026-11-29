@@ -1,0 +1,10 @@
+# Cross-fitting fold 3, 30%: age x gender cell mean (main comparator).
+inherit: ../../base.yaml
+kind: hotdeck
+data: {train: cv/3/p30, dev: cv/3/dev}
+hotdeck: {cascade: agegender, mode: cellmean, seed: 7}
+populations:
+  test:  {ids: cv/3/test, K: 30}
+  train: null
+  synth: {synthpop: cv3_test_resample_n4980_s0, reference: cv/3/test, K: 30}
+evaluate: {c2st: false}

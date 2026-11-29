@@ -93,6 +93,23 @@ def build_data(overwrite_splits=False, synth_n=4980, synth_seed=0):
     print(f"synthetic population {p}: novelty vs test {synthpop.novelty(syn, test):.1%}, vs all {synthpop.novelty(syn, resp):.1%}")
 
 
+def build_crossfit(overwrite=False, synth_n=4980, synth_seed=0):
+    """Cross-fitting folds (data/clean/crossfit.json) + one resampled synthetic population per new test fold."""
+    resp = data.load_respondents()
+    resp["part_id"] = resp["part_id"].astype(str)
+    if overwrite or not os.path.exists(splits_mod.CROSSFIT_JSON):
+        splits_mod.write_crossfit(resp, overwrite=overwrite)
+    cv = splits_mod.load_splits()["cv"]
+    for k, f in cv.items():
+        print(f"fold {k}: test {len(f['test'])} dev {len(f['dev'])} pool {len(f['pool'])} "
+              + " ".join(f"{n} {len(v)}" for n, v in f["rq1"].items()))
+        if k == "0":
+            continue                                   # fold 0 keeps test_resample_n4980_s0
+        syn, p = synthpop.write(resp, f["test"], f"cv{k}_test", synth_n, synth_seed)
+        test = resp[resp["part_id"].isin(set(f["test"]))]
+        print(f"  synthetic population {os.path.basename(p)}: novelty vs fold test {synthpop.novelty(syn, test):.1%}")
+
+
 def prepare(ctx):
     config.save(ctx.cfg, ctx.run)
     d = os.path.join(ctx.run, "data")

@@ -1,6 +1,7 @@
 """python -m contactgen <command> ...
 
   build-data [--overwrite-splits]            clean tables, frozen splits, synthetic population
+  build-crossfit [--overwrite]               cross-fitting folds (crossfit.json) + per-fold synthetic populations
   train     CONFIG                           LoRA fine-tune with dev-NLL early stopping
   calibrate CONFIG                           dev-set temperature scaling per checkpoint -> calibration.json
   devsweep  CONFIG                           dev-set generation from every checkpoint -> selection_devgen.json
@@ -33,6 +34,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build-data"); b.add_argument("--overwrite-splits", action="store_true")
     b.add_argument("--synth-n", type=int, default=4980); b.add_argument("--synth-seed", type=int, default=0)
+    x = sub.add_parser("build-crossfit"); x.add_argument("--overwrite", action="store_true")
     for name in STAGES:
         p = sub.add_parser(name); p.add_argument("config")
         if name in ("sample", "evaluate"):
@@ -78,6 +80,8 @@ def main(argv=None):
     from . import pipeline
     if a.cmd == "build-data":
         pipeline.build_data(a.overwrite_splits, a.synth_n, a.synth_seed)
+    elif a.cmd == "build-crossfit":
+        pipeline.build_crossfit(a.overwrite)
     elif a.cmd in STAGES:
         cfg, run = config.resolve_run(a.config)
         only = a.populations.split(",") if getattr(a, "populations", None) else None

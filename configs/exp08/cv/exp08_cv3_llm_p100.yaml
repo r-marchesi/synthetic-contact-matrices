@@ -1,0 +1,10 @@
+# Cross-fitting fold 3 (test = fold 3 of the legacy training respondents), 100% training subset.
+# Final recipe frozen before cross-fitting: cosine over 3 epochs to zero, last epoch, single <bos>.
+inherit: ../../base.yaml
+data: {train: cv/3/p100, dev: cv/3/dev}
+train: {max_epochs: 3, patience: 99, select_rule: last, lr: 8.0e-5, seed: 42}
+sample: {prompt_format: ids}
+populations:
+  test:  {ids: cv/3/test, K: 10}
+  train: null
+  synth: {synthpop: cv3_test_resample_n4980_s0, reference: cv/3/test, K: 2}

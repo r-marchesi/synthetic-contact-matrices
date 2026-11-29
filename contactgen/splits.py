@@ -7,6 +7,8 @@ rq1    = nested stratified subsets of the pool: p100 > p80 > p50 > p30 > p10    
 rq3    = per under-represented group: training sets of FIXED size in which the group's share is
          f0, f10, f25, f50 or f100 (natural share) of its pool members; group members are nested
          across levels, the non-group members removed to keep N fixed are nested too.  (doc, RQ3)
+cv     = cross-fitting folds in data/clean/crossfit.json (build_crossfit): fold 0 = the above, folds 1-4 rotate
+         the test set over the legacy training respondents.
 """
 import json
 import os
@@ -20,6 +22,8 @@ from . import paths
 SEED = 42
 RQ1_FRACTIONS = [("p100", 1.0), ("p80", 0.8), ("p50", 0.5), ("p30", 0.3), ("p10", 0.1)]
 RQ3_LEVELS = [("f0", 0.0), ("f10", 0.10), ("f25", 0.25), ("f50", 0.50), ("f100", 1.0)]
+CV_FOLDS = 5                                    # fold 0 = the frozen test set, folds 1-4 partition the rest
+CROSSFIT_JSON = os.path.join(paths.CLEAN_DIR, "crossfit.json")
 
 # Under-represented groups for RQ3: name -> (pandas query on respondents.csv, description)
 RQ3_GROUPS = {
@@ -43,6 +47,15 @@ def _stratified_subset(df, frac, seed):
     return sub
 
 
+def _rq1_subsets(pool_df, seed):
+    rq1, current, prev = {}, pool_df, 1.0
+    for name, frac in RQ1_FRACTIONS:
+        current = _stratified_subset(current, frac / prev, seed)
+        rq1[name] = sorted(current["part_id"])
+        prev = frac
+    return rq1
+
+
 def build_splits(resp, legacy_dir=paths.LEGACY_SPLITS_DIR, seed=SEED, dev_frac=0.10):
     resp = resp.copy()
     resp["part_id"] = resp["part_id"].astype(str)
@@ -52,12 +65,7 @@ def build_splits(resp, legacy_dir=paths.LEGACY_SPLITS_DIR, seed=SEED, dev_frac=0
     trainable = resp[resp["part_id"].isin(legacy_train)]
     pool_df, dev_df = train_test_split(trainable, test_size=dev_frac, stratify=strata(trainable), random_state=seed)
 
-    rq1, current = {}, pool_df
-    prev = 1.0
-    for name, frac in RQ1_FRACTIONS:
-        current = _stratified_subset(current, frac / prev, seed)
-        rq1[name] = sorted(current["part_id"])
-        prev = frac
+    rq1 = _rq1_subsets(pool_df, seed)
 
     rq3 = {}
     rng = np.random.default_rng(seed)
@@ -98,16 +106,71 @@ def write_splits(resp, path=paths.SPLITS_JSON, overwrite=False):
     return sp
 
 
+def build_crossfit(resp, splits, n_folds=CV_FOLDS, seed=SEED, dev_frac=0.10):
+    """Cross-fitting folds (2026-11-28 audit, C1). The recipe was tuned while looking at the legacy test set, so its
+    test figures are adaptively selected. Fold 0 = the frozen splits unchanged (existing runs). Folds 1..n-1 partition
+    the legacy training respondents (stratified by age band x gender); each takes a turn as test set, and the rest of
+    the survey (legacy test included) is split into dev/pool/rq1 exactly as in build_splits. Folds 1..n-1 together
+    give recipe-blind estimates on every respondent the recipe search never scored."""
+    from sklearn.model_selection import StratifiedKFold
+    resp = resp.copy()
+    resp["part_id"] = resp["part_id"].astype(str)
+    test0, legacy_train = set(splits["test"]), set(splits["dev"]) | set(splits["pool"])
+    everyone = test0 | legacy_train
+    resp = resp[resp["part_id"].isin(everyone)]
+    lt = resp[resp["part_id"].isin(legacy_train)]
+    folds = {"0": {k: splits[k] for k in ("test", "dev", "pool", "rq1")}}
+    skf = StratifiedKFold(n_splits=n_folds - 1, shuffle=True, random_state=seed)
+    for k, (_, te) in enumerate(skf.split(lt, strata(lt)), start=1):
+        test = set(lt.iloc[te]["part_id"])
+        rest = resp[~resp["part_id"].isin(test)]
+        pool_df, dev_df = train_test_split(rest, test_size=dev_frac, stratify=strata(rest), random_state=seed)
+        folds[str(k)] = {"test": sorted(test), "dev": sorted(dev_df["part_id"]), "pool": sorted(pool_df["part_id"]),
+                         "rq1": _rq1_subsets(pool_df, seed)}
+    seen = set()
+    for k, f in folds.items():
+        t, d, p = set(f["test"]), set(f["dev"]), set(f["pool"])
+        assert not (t & d or t & p or d & p) and t | d | p == everyone, k
+        assert all(set(v) <= p for v in f["rq1"].values()), k
+        assert not t & seen
+        seen |= t
+    assert seen == everyone
+    return {"meta": {"seed": seed, "n_folds": n_folds, "dev_frac": dev_frac,
+                     "sizes": {k: {"test": len(f["test"]), "dev": len(f["dev"]), "pool": len(f["pool"])} for k, f in folds.items()},
+                     "note": "fold 0 = data/clean/splits.json; see contactgen/splits.py build_crossfit"},
+            "folds": folds}
+
+
+def write_crossfit(resp, path=None, overwrite=False):
+    path = path or CROSSFIT_JSON
+    if os.path.exists(path) and not overwrite:
+        raise FileExistsError(f"{path} exists; folds are frozen (pass overwrite=True deliberately)")
+    cv = build_crossfit(resp, load_splits())
+    with open(path, "w") as f:
+        json.dump(cv, f, indent=1)
+    return cv
+
+
 def load_splits(path=paths.SPLITS_JSON):
     with open(path) as f:
-        return json.load(f)
+        sp = json.load(f)
+    if os.path.exists(CROSSFIT_JSON):
+        with open(CROSSFIT_JSON) as f:
+            sp["cv"] = json.load(f)["folds"]
+    return sp
 
 
 def resolve(splits, name):
-    """'test' | 'dev' | 'pool' | 'rq1/p50' | 'rq3/age70p/f10' | 'rq3/age70p/test' -> list of part_ids."""
+    """'test' | 'dev' | 'pool' | 'rq1/p50' | 'rq3/age70p/f10' | 'rq3/age70p/test'
+    | 'cv/<fold>/test|dev|pool|p10..p100' -> list of part_ids."""
     parts = name.split("/")
     if parts[0] in ("test", "dev", "pool"):
         return splits[parts[0]]
+    if parts[0] == "cv":
+        if "cv" not in splits:
+            raise KeyError("cross-fitting folds not built: python -m contactgen build-crossfit")
+        f = splits["cv"][parts[1]]
+        return f[parts[2]] if parts[2] in ("test", "dev", "pool") else f["rq1"][parts[2]]
     if parts[0] == "rq1":
         return splits["rq1"][parts[1]]
     if parts[0] == "rq3":
