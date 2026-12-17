@@ -1,0 +1,11 @@
+# Hot-deck with the "attendance_last" drop order (region, occupation, gender, household size, attendance), fold 4.
+# Same donors, K and seed as exp08_cv4_hotdeck_p100; only the cascade differs.
+inherit: ../../base.yaml
+kind: hotdeck
+data: {train: cv/4/p100, dev: cv/4/dev}
+hotdeck: {cascade: attendance_last, seed: 7}
+populations:
+  test:  {ids: cv/4/test, K: 10}
+  train: null
+  synth: {synthpop: cv4_test_resample_n4980_s0, reference: cv/4/test, K: 2}
+evaluate: {c2st: false}

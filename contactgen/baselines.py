@@ -21,6 +21,15 @@ CASCADES = {
              ["k_age", "gender", "k_hh", "occupation", "work_attendance_sem"],
              ["k_age", "gender", "k_hh"], ["k_age", "gender"], ["k_age"]],
     "agegender": [["k_age", "gender"], ["k_age"]],
+    # same keys as "rich", dropped in another order so household size and attendance are kept longest:
+    # region, then occupation, then gender, then household size, then work and school attendance
+    "attendance_last": [
+        ["k_age", "gender", "k_hh", "occupation", "work_attendance_sem", "school_attendance_sem", "region"],
+        ["k_age", "gender", "k_hh", "occupation", "work_attendance_sem", "school_attendance_sem"],
+        ["k_age", "gender", "k_hh", "work_attendance_sem", "school_attendance_sem"],
+        ["k_age", "k_hh", "work_attendance_sem", "school_attendance_sem"],
+        ["k_age", "work_attendance_sem", "school_attendance_sem"],
+        ["k_age"]],
 }
 FALLBACKS = ["nearest age band, same gender", "nearest age band"]
 
