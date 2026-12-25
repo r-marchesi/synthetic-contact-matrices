@@ -70,14 +70,24 @@ Slurm). Run configs inherit it and override only what changes (`key: null` remov
 
 ```text
 configs/exp08/rq1/   exp08_rq1_{llm,hotdeck}_p{10,30,50,80,100}.yaml
-configs/exp08/rq3/   exp08_rq3_age70p_{llm,hotdeck}_f{0,10,25,50,100}.yaml
-configs/exp08/rq4/   exp08_rq4_gemma27b_p100.yaml   (model not downloaded yet; needs a full H200)
+configs/exp08/rq1b/  exp08_rq1b_llm_p*_ep*.yaml       (LLM with the final recipe, fold 0)
+configs/exp08/hp/    exp08_hp_p100_cos3.yaml          (final recipe at 100%, fold 0)
+configs/exp08/cv/    exp08_cv{1..4}_{llm,cellmean,hotdeck}_p*.yaml   (folds 1-4 by questionnaire)
+configs/exp08/pcv/   exp08_pcv{0..4}_{llm,cellmean,hotdeck2}_p100.yaml   (five folds by person)
+configs/exp08/hotdeck2/   hot-deck that drops attendance last (the reported hot-deck)
+configs/exp08/rq3/   exp08_rq3_age70p_{llm,hotdeck2,cellmean}_f{0,10,25,50,100}*.yaml
+configs/exp08/rq4/   exp08_rq4_gemma27b_p{10,30,50,80,100}.yaml   (one 96 GB GPU; 2 x 48 GB gave NaN losses)
 configs/exp08/       exp08_v07_p100.yaml            (ablation: exp-07 prompt without household composition)
 configs/dev/         smoke tests
 ```
 
 ### Evaluation protocol
 
+* **Measure accuracy within folds.** Fold k's hot-deck and cell-mean donors are the other folds' test respondents, so
+  pooling the folds before comparing with real data compares the baselines with their own donors. Compute errors per fold,
+  then average, and show the level of a perfect generator next to them.
+* **Folds by person.** 1,236 people answered both survey waves. The `cv` folds are by questionnaire, so a test person's
+  other diary can be in training; the `pcv` folds keep both questionnaires of a person on the same side.
 * Every LLM run is reported next to the hot-deck run trained on the same respondents.
 * Point estimates pool K diaries per respondent (each respondent counts once). 95% intervals come from a
   cluster bootstrap over respondents (B=200, fixed seed), so two runs evaluated on the same population
@@ -89,8 +99,23 @@ configs/dev/         smoke tests
 * Known pitfalls are encoded in the code: no per-request vLLM seed (it correlates respondents); run-on
   lines are dropped before parsing (they made the exp-07 regex hang).
 
+## Analysis (`analysis/`)
+
+Reported tables and figures, computed from finished runs. Set `CONTACTGEN_RUN_DIRS` if the runs are not in `runs/`.
+The survey files are not included.
+
+```bash
+python analysis/rq1_rq4_table.py       # training size (5 folds) and Gemma-2-27B vs 9B (fold 0)
+python analysis/rq2_groups.py          # population groups
+python analysis/rq3_missing_group.py   # 70+ under-represented in training
+python analysis/rq4_groups.py          # 27B vs 9B by group
+python analysis/person_split.py        # folds by questionnaire vs by person
+python analysis/rq_figures.py          # figures of the research questions
+python analysis/report_figures.py cv   # figures and tables of the report (cv = by questionnaire, pcv = by person)
+```
+
 ## Legacy
 
 `experiments/02_*` … `experiments/07_semantic_causal` and `scripts/` are the earlier pipeline (tag
 `legacy-exp07`). Exp 07 is reproduced exactly by `codec v07` + `metrics.py` (see `tests/check_exp07.py`);
-`analysis_claude/` holds the Nov 2026 diagnostics of exp 07 (memorisation, hot-deck baseline, K-sampling).
+The Nov 2026 diagnostics of exp 07 (memorisation, hot-deck baseline, K-sampling) are not in this repository.

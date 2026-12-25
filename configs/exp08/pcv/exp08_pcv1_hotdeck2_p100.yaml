@@ -1,0 +1,10 @@
+# Cross-fitting by person, fold 1: both questionnaires of a person are on the same side of the split.
+inherit: ../../base.yaml
+kind: hotdeck
+data: {train: pcv/1/p100, dev: pcv/1/dev}
+hotdeck: {cascade: attendance_last, seed: 7}
+populations:
+  test:  {ids: pcv/1/test, K: 10}
+  train: null
+  synth: null
+evaluate: {c2st: false}

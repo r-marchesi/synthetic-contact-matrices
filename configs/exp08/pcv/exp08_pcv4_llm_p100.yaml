@@ -1,0 +1,10 @@
+# Cross-fitting by person, fold 4: both questionnaires of a person are on the same side of the split.
+# Same recipe as the questionnaire-level folds.
+inherit: ../../base.yaml
+data: {train: pcv/4/p100, dev: pcv/4/dev}
+train: {max_epochs: 3, patience: 99, select_rule: last, lr: 8.0e-5, seed: 42}
+sample: {prompt_format: ids}
+populations:
+  test:  {ids: pcv/4/test, K: 10}
+  train: null
+  synth: null

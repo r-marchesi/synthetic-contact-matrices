@@ -35,6 +35,7 @@ def main(argv=None):
     b = sub.add_parser("build-data"); b.add_argument("--overwrite-splits", action="store_true")
     b.add_argument("--synth-n", type=int, default=4980); b.add_argument("--synth-seed", type=int, default=0)
     x = sub.add_parser("build-crossfit"); x.add_argument("--overwrite", action="store_true")
+    x = sub.add_parser("build-personfit"); x.add_argument("panel_csv"); x.add_argument("--overwrite", action="store_true")
     for name in STAGES:
         p = sub.add_parser(name); p.add_argument("config")
         if name in ("sample", "evaluate"):
@@ -80,6 +81,11 @@ def main(argv=None):
     from . import pipeline
     if a.cmd == "build-data":
         pipeline.build_data(a.overwrite_splits, a.synth_n, a.synth_seed)
+    elif a.cmd == "build-personfit":
+        import pandas as pd
+        from . import paths, splits
+        resp = pd.read_csv(paths.CLEAN_DIR + "/respondents.csv", dtype={"part_id": str})
+        print(splits.write_personfit(resp, a.panel_csv, overwrite=a.overwrite)["meta"])
     elif a.cmd == "build-crossfit":
         pipeline.build_crossfit(a.overwrite)
     elif a.cmd in STAGES:

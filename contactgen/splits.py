@@ -9,6 +9,8 @@ rq3    = per under-represented group: training sets of FIXED size in which the g
          across levels, the non-group members removed to keep N fixed are nested too.  (doc, RQ3)
 cv     = cross-fitting folds in data/clean/crossfit.json (build_crossfit): fold 0 = the above, folds 1-4 rotate
          the test set over the legacy training respondents.
+pcv    = the same, split by PERSON (data/clean/crossfit_person.json, build_personfit): 1,236 people answered both
+         survey waves, and their two questionnaires always stay in the same part (test, dev or pool) of a fold.
 """
 import json
 import os
@@ -24,6 +26,7 @@ RQ1_FRACTIONS = [("p100", 1.0), ("p80", 0.8), ("p50", 0.5), ("p30", 0.3), ("p10"
 RQ3_LEVELS = [("f0", 0.0), ("f10", 0.10), ("f25", 0.25), ("f50", 0.50), ("f100", 1.0)]
 CV_FOLDS = 5                                    # fold 0 = the frozen test set, folds 1-4 partition the rest
 CROSSFIT_JSON = os.path.join(paths.CLEAN_DIR, "crossfit.json")
+PERSONFIT_JSON = os.path.join(paths.CLEAN_DIR, "crossfit_person.json")
 
 # Under-represented groups for RQ3: name -> (pandas query on respondents.csv, description)
 RQ3_GROUPS = {
@@ -151,25 +154,71 @@ def write_crossfit(resp, path=None, overwrite=False):
     return cv
 
 
+def build_personfit(resp, panel, n_folds=CV_FOLDS, seed=SEED, dev_folds=9):
+    """Cross-fitting folds by person. panel: Series part_id -> person id (raw MixIT panel_id); questionnaires without
+    one are their own person. Test folds, and dev (1/dev_folds of the rest, about the size used by the other splits),
+    are stratified by age band x gender and grouped by person. Only the full pool (p100) is defined."""
+    from sklearn.model_selection import StratifiedGroupKFold
+    resp = resp.copy()
+    resp["part_id"] = resp["part_id"].astype(str)
+    resp = resp.sort_values("part_id").reset_index(drop=True)
+    person = resp["part_id"].map(panel)
+    person = person.where(person.notna(), "q" + resp["part_id"]).astype(str)
+    folds = {}
+    outer = StratifiedGroupKFold(n_splits=n_folds, shuffle=True, random_state=seed)
+    for k, (rest, te) in enumerate(outer.split(resp, strata(resp), person)):
+        r = resp.iloc[rest]
+        inner = StratifiedGroupKFold(n_splits=dev_folds, shuffle=True, random_state=seed)
+        pool, dev = next(inner.split(r, strata(r), person.iloc[rest]))
+        f = {"test": sorted(resp.iloc[te]["part_id"]), "dev": sorted(r.iloc[dev]["part_id"]),
+             "pool": sorted(r.iloc[pool]["part_id"])}
+        folds[str(k)] = {**f, "rq1": {"p100": f["pool"]}}
+    who, seen = dict(zip(resp["part_id"], person)), []
+    for k, f in folds.items():
+        P = [{who[i] for i in f[x]} for x in ("test", "dev", "pool")]
+        assert not (P[0] & P[1] or P[0] & P[2] or P[1] & P[2]), k
+        assert sum(len(f[x]) for x in ("test", "dev", "pool")) == len(resp), k
+        seen += f["test"]
+    assert sorted(seen) == sorted(resp["part_id"])
+    return {"meta": {"seed": seed, "n_folds": n_folds, "dev_folds": dev_folds, "n_persons": int(person.nunique()),
+                     "sizes": {k: {x: len(f[x]) for x in ("test", "dev", "pool")} for k, f in folds.items()},
+                     "note": "grouped by person (panel_id); see contactgen/splits.py build_personfit"},
+            "folds": folds}
+
+
+def write_personfit(resp, panel_csv, path=None, overwrite=False):
+    path = path or PERSONFIT_JSON
+    if os.path.exists(path) and not overwrite:
+        raise FileExistsError(f"{path} exists; folds are frozen (pass overwrite=True deliberately)")
+    raw = pd.read_csv(panel_csv, usecols=["part_id", "panel_id"], dtype=str).dropna()
+    pf = build_personfit(resp, raw.drop_duplicates("part_id").set_index("part_id")["panel_id"])
+    with open(path, "w") as f:
+        json.dump(pf, f, indent=1)
+    return pf
+
+
 def load_splits(path=paths.SPLITS_JSON):
     with open(path) as f:
         sp = json.load(f)
     if os.path.exists(CROSSFIT_JSON):
         with open(CROSSFIT_JSON) as f:
             sp["cv"] = json.load(f)["folds"]
+    if os.path.exists(PERSONFIT_JSON):
+        with open(PERSONFIT_JSON) as f:
+            sp["pcv"] = json.load(f)["folds"]
     return sp
 
 
 def resolve(splits, name):
     """'test' | 'dev' | 'pool' | 'rq1/p50' | 'rq3/age70p/f10' | 'rq3/age70p/test'
-    | 'cv/<fold>/test|dev|pool|p10..p100' -> list of part_ids."""
+    | 'cv/<fold>/test|dev|pool|p10..p100' | 'pcv/<fold>/test|dev|pool|p100' -> list of part_ids."""
     parts = name.split("/")
     if parts[0] in ("test", "dev", "pool"):
         return splits[parts[0]]
-    if parts[0] == "cv":
-        if "cv" not in splits:
-            raise KeyError("cross-fitting folds not built: python -m contactgen build-crossfit")
-        f = splits["cv"][parts[1]]
+    if parts[0] in ("cv", "pcv"):
+        if parts[0] not in splits:
+            raise KeyError(f"{parts[0]} folds not built: python -m contactgen build-" + ("crossfit" if parts[0] == "cv" else "personfit"))
+        f = splits[parts[0]][parts[1]]
         return f[parts[2]] if parts[2] in ("test", "dev", "pool") else f["rq1"][parts[2]]
     if parts[0] == "rq1":
         return splits["rq1"][parts[1]]

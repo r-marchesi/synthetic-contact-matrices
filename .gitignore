@@ -4,6 +4,9 @@
 
 *.png
 *.csv
+# reported tables and figures
+!analysis/results/*.csv
+!analysis/results/*.png
 
 *.html
 

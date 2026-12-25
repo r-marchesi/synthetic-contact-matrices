@@ -116,8 +116,8 @@ def test_synthpop_consistency():
 
 
 def test_config_inheritance():
-    cfg = config.load(os.path.join(paths.CONFIGS_DIR, "exp08", "rq3", "exp08_rq3_age70p_llm_f10.yaml"))
-    assert cfg["name"] == "exp08_rq3_age70p_llm_f10"
+    cfg = config.load(os.path.join(paths.CONFIGS_DIR, "exp08", "rq3", "exp08_rq3_age70p_llm_f10_s42.yaml"))
+    assert cfg["name"] == "exp08_rq3_age70p_llm_f10_s42"
     assert cfg["data"]["train"] == "rq3/age70p/f10" and cfg["data"]["codec"] == "v08"
     assert "synth" not in cfg["populations"] and "group_test" in cfg["populations"]
     assert cfg["model"]["base"] == "google/gemma-2-9b-it"
