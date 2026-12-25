@@ -1,0 +1,8 @@
+# RQ4: Gemma-2-27B-it, 30% of the training pool, fold 0. Same data, codec, LoRA and schedule as the reported
+# 9B run at this size (3 epochs, cosine to zero, last epoch, seed 42). Only the micro-batch differs (1 x 16
+# instead of 2 x 8: same effective batch) to fit one 96 GB GPU in bf16.
+inherit: ../../base.yaml
+model: {base: google/gemma-2-27b-it}
+data: {train: rq1/p30}
+train: {max_epochs: 3, patience: 99, select_rule: last, lr: 8.0e-5, seed: 42, batch_size: 1, grad_accum: 16, nll_batch_size: 2}
+sample: {prompt_format: ids}

@@ -1,0 +1,10 @@
+# Hot-deck with the "attendance_last" drop order, cross-fitting fold 1, 30% of the fold's pool as donors.
+inherit: ../../base.yaml
+kind: hotdeck
+data: {train: cv/1/p30, dev: cv/1/dev}
+hotdeck: {cascade: attendance_last, seed: 7}
+populations:
+  test:  {ids: cv/1/test, K: 10}
+  train: null
+  synth: {synthpop: cv1_test_resample_n4980_s0, reference: cv/1/test, K: 2}
+evaluate: {c2st: false}

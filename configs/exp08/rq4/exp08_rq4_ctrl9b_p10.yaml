@@ -1,0 +1,6 @@
+# RQ4 control: the reported 9B run at 10% (exp08_rq1b_llm_p10_ep5) repeated on Atlas with the RQ4 micro-batch,
+# to check that platform, library versions and micro-batch do not move the results.
+inherit: ../../base.yaml
+data: {train: rq1/p10}
+train: {max_epochs: 5, patience: 99, select_rule: last, lr: 8.0e-5, seed: 42, batch_size: 1, grad_accum: 16, nll_batch_size: 2}
+sample: {prompt_format: ids}

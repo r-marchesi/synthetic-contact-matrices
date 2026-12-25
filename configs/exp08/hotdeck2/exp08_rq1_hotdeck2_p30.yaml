@@ -1,0 +1,10 @@
+# Hot-deck with the "attendance_last" drop order, fold 0, 30% of the training pool as donors.
+inherit: ../../base.yaml
+kind: hotdeck
+data: {train: rq1/p30}
+hotdeck: {cascade: attendance_last, seed: 7}
+populations:
+  test:  {ids: test, K: 10}
+  train: null
+  synth: {synthpop: test_resample_n4980_s0, reference: test, K: 2}
+evaluate: {c2st: false}

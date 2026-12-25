@@ -1,0 +1,11 @@
+# RQ3: hot-deck with the "attendance_last" drop order; donors hold 0% of the pool's 70+ respondents.
+inherit: ../../base.yaml
+kind: hotdeck
+data: {train: rq3/age70p/f0}
+hotdeck: {cascade: attendance_last, seed: 7}
+populations:
+  test:  {ids: test, K: 10}
+  train: null
+  synth: null
+  group_test: {ids: rq3/age70p/test, K: 10}
+evaluate: {c2st: false}
