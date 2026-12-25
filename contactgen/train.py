@@ -61,10 +61,13 @@ def train(cfg, run, train_records, dev_records):
 
     # Under Slurm, accelerate sees SLURM_* variables and tries to start torch.distributed; we train on a
     # single GPU, so declare a world of one (the legacy launchers exported MASTER_ADDR/PORT for this).
-    os.environ.setdefault("MASTER_ADDR", "127.0.0.1")
-    os.environ.setdefault("MASTER_PORT", str(20000 + int(os.environ.get("SLURM_JOB_ID", "0")) % 20000))
-    for k, v in (("WORLD_SIZE", "1"), ("RANK", "0"), ("LOCAL_RANK", "0")):
-        os.environ.setdefault(k, v)
+    # With several visible GPUs the model is split over them (device_map="auto", one process), and accelerate
+    # refuses a split model in any distributed mode, even a world of one.
+    if torch.cuda.device_count() <= 1:
+        os.environ.setdefault("MASTER_ADDR", "127.0.0.1")
+        os.environ.setdefault("MASTER_PORT", str(20000 + int(os.environ.get("SLURM_JOB_ID", "0")) % 20000))
+        for k, v in (("WORLD_SIZE", "1"), ("RANK", "0"), ("LOCAL_RANK", "0")):
+            os.environ.setdefault(k, v)
 
     t, m = cfg["train"], cfg["model"]
     ckpt_dir = os.path.join(run, "checkpoints")
@@ -87,6 +90,11 @@ def train(cfg, run, train_records, dev_records):
     rows = []
 
     class DevNLL(TrainerCallback):
+        def on_log(self, args, state, control, logs=None, **kw):
+            g = float((logs or {}).get("grad_norm", 0.0))
+            if g != g:                                   # NaN gradients never recover: stop at the first log
+                raise FloatingPointError(f"NaN gradient norm at step {state.global_step}")
+
         def on_epoch_end(self, args, state, control, model=None, **kw):
             was_training = model.training
             model.eval()

@@ -28,7 +28,7 @@ def merge(base, checkpoint, out_dir):
     import torch
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
-    model = AutoModelForCausalLM.from_pretrained(base, dtype=torch.bfloat16, device_map="cuda")
+    model = AutoModelForCausalLM.from_pretrained(base, dtype=torch.bfloat16, device_map="auto" if torch.cuda.device_count() > 1 else "cuda")
     model = PeftModel.from_pretrained(model, checkpoint).merge_and_unload()
     model.save_pretrained(out_dir, safe_serialization=True)
     AutoTokenizer.from_pretrained(base).save_pretrained(out_dir)
@@ -98,12 +98,14 @@ def _write(out_path, records, outs):
 def generate(model_dir, jobs, s):
     """jobs: list of (out_path, records, K). records: [{part_id, prompt}]. s: sample config."""
     _vllm_env()
+    import torch
     from transformers import AutoTokenizer
     from vllm import LLM
     tok = AutoTokenizer.from_pretrained(model_dir)
     eot = tok.convert_tokens_to_ids("<end_of_turn>")
     llm = LLM(model=model_dir, dtype="bfloat16", max_model_len=s["max_model_len"], gpu_memory_utilization=s["gpu_memory_utilization"],
-              seed=s["engine_seed"], enforce_eager=True, compilation_config={"mode": 0})
+              seed=s["engine_seed"], enforce_eager=True, compilation_config={"mode": 0},
+              tensor_parallel_size=max(1, torch.cuda.device_count()))      # 27B on 2 x 48 GB cards
     for out_path, records, K in jobs:
         t0 = time.time()
         _write(out_path, records, _run(llm, tok, records, K, s, eot))
